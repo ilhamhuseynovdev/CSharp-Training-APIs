@@ -2,7 +2,6 @@
 using Microsoft.Extensions.Caching.Distributed;
 using StackExchange.Redis;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace High_Performance_Redis_API.Services
 {
@@ -11,7 +10,7 @@ namespace High_Performance_Redis_API.Services
         private readonly IDistributedCache _distributedCache;
         private readonly IConnectionMultiplexer _connectionMultiplexer;
 
-        public RedisCacheService(IDistributedCache distributedCache,IConnectionMultiplexer connectionMultiplexer)
+        public RedisCacheService(IDistributedCache distributedCache, IConnectionMultiplexer connectionMultiplexer)
         {
             _distributedCache = distributedCache;
             _connectionMultiplexer = connectionMultiplexer;
@@ -34,9 +33,17 @@ namespace High_Performance_Redis_API.Services
             await _distributedCache.RemoveAsync(key);
         }
 
-        public Task RemoveByPrefixAsync(string prefix)
+        public async Task RemoveByPrefixAsync(string prefix)
         {
-            throw new NotImplementedException();
+            var endpoints = _connectionMultiplexer.GetEndPoints();
+            var server = _connectionMultiplexer.GetServer(endpoints.First());
+            var database = _connectionMultiplexer.GetDatabase();
+
+            var keys = server.Keys(pattern: $"*{prefix}*").ToArray();
+            if (keys.Length > 0)
+            {
+                database.KeyDelete(keys);
+            }
         }
 
         public async Task SetAsync<T>(string key, T value, TimeSpan expiration)

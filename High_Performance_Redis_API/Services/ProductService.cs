@@ -13,24 +13,26 @@ namespace High_Performance_Redis_API.Services
     {
         private readonly AppDbContext _context;
         private readonly IFileService _fileService;
+        private readonly ICacheService _cacheService;
 
-        public ProductService(AppDbContext context,IFileService fileService )
+        public ProductService(AppDbContext context, IFileService fileService, ICacheService cacheService)
         {
             _context = context;
             _fileService = fileService;
+            _cacheService = cacheService;
         }
         public async Task<ServiceResult<bool>> CreateProductAsync(CreateProductDto dto)
         {
             var isExists = await _context.Products.AnyAsync(p => p.Name.ToLower().Trim() == dto.Name.ToLower().Trim());
-            if (isExists) return ServiceResult<bool>.Failure("Product is already exists",400);
+            if (isExists) return ServiceResult<bool>.Failure("Product is already exists", 400);
 
-            if(dto.ImageUrl is null)
+            if (dto.ImageUrl is null)
             {
                 return ServiceResult<bool>.Failure("Image cant be null", 400);
             }
 
 
-            var imageUrl = await _fileService.UploadFileAsync(dto.ImageUrl,"images") ;
+            var imageUrl = await _fileService.UploadFileAsync(dto.ImageUrl, "images");
             if (!imageUrl.IsSuccess)
             {
                 return ServiceResult<bool>.Failure(imageUrl.Message, imageUrl.StatusCode);
@@ -45,12 +47,14 @@ namespace High_Performance_Redis_API.Services
                 ImageUrl = imageUrl.Data,
             };
 
-            
+
 
             await _context.Products.AddAsync(product);
             await _context.SaveChangesAsync();
 
-            return ServiceResult<bool>.Success(true,"Created successfully");
+            await _cacheService.RemoveByPrefixAsync("products_");
+
+            return ServiceResult<bool>.Success(true, "Created successfully");
         }
 
         public async Task<ServiceResult<bool>> CreateUserAsync(CreateUserDto dto)
@@ -67,39 +71,48 @@ namespace High_Performance_Redis_API.Services
             await _context.Users.AddAsync(user);
             await _context.SaveChangesAsync();
 
-            return ServiceResult<bool>.Success(true,"Created acc successfully");
+            return ServiceResult<bool>.Success(true, "Created acc successfully");
         }
 
         public async Task<ServiceResult<List<Product>>> GetAllProductsAsync(int pageNumber, int pageSize)
         {
-            pageNumber = pageNumber < 1 ? 0 : pageNumber-1;
-            //pageNumber -= 1;
+            int validPageNumber = pageNumber < 1 ? 1 : pageNumber;
+            int validPageSize = pageSize < 1 ? 1 : pageSize;
 
-            pageSize = pageSize < 1 ? 1 : pageSize;
+            string cacheKey = $"products_page{validPageNumber}_size_{validPageSize}";
 
+            var cachedProduct = await _cacheService.GetAsync<List<Product>>(cacheKey);
+            if (cachedProduct != null) //if it already exists we return it 
+            {
+                return ServiceResult<List<Product>>.Success(cachedProduct);
+            }
+
+            // if it's not exists we search from DB
             var products = await _context.Products
-                .Skip(pageNumber*pageSize)
-                .Take(pageSize)
+                .Skip((validPageNumber - 1) * validPageSize)
+                .Take(validPageSize)
                 .ToListAsync();
 
             if (products.Count == 0) return ServiceResult<List<Product>>.Failure("Product not founded", 404);
+
+            await _cacheService.SetAsync<List<Product>>(cacheKey, products, TimeSpan.FromMinutes(10));
 
             return ServiceResult<List<Product>>.Success(products);
         }
 
         public async Task<ServiceResult<bool>> UpdateProductAsync(int id, UpdateProductDto dto)
         {
-            if (dto is null) return ServiceResult<bool>.Failure("Data cant be null",400);
+            if (dto is null) return ServiceResult<bool>.Failure("Data cant be null", 400);
 
-            var product = await _context.Products.FirstOrDefaultAsync(p=>p.Id == id);
-            if (product == null) return ServiceResult<bool>.Failure("Product not found",404);
+            var product = await _context.Products.FirstOrDefaultAsync(p => p.Id == id);
+            if (product == null) return ServiceResult<bool>.Failure("Product not found", 404);
 
-            var isExistsName = await _context.Products.AnyAsync(p=>p.Name == dto.Name && p.Id != id);
-            if (isExistsName) return ServiceResult<bool>.Failure("Name already used",400);
+            var isExistsName = await _context.Products.AnyAsync(p => p.Name == dto.Name && p.Id != id);
+            if (isExistsName) return ServiceResult<bool>.Failure("Name already used", 400);
 
             if (dto.ImageUrl is not null)
             {
-                var uploadResult = await _fileService.UploadFileAsync(dto.ImageUrl,"images");
+                var uploadResult = await _fileService.UploadFileAsync(dto.ImageUrl, "images");
 
                 if (!uploadResult.IsSuccess)
                 {
@@ -120,6 +133,7 @@ namespace High_Performance_Redis_API.Services
 
             await _context.SaveChangesAsync();
 
+            await _cacheService.RemoveByPrefixAsync("products_");
 
             return ServiceResult<bool>.Success(true);
         }

@@ -36,7 +36,10 @@ namespace High_Performance_Redis_API
 
             builder.Services.AddScoped<IFileService, FileService>();
 
-            var redisConnection = builder.Configuration.GetConnectionString("Redis");
+
+            builder.Services.AddScoped<ICacheService, RedisCacheService>();
+            var redisConnection = builder.Configuration.GetConnectionString("Redis")
+                ?? throw new InvalidOperationException("Redis connection string tapılmadı!");
 
             builder.Services.AddStackExchangeRedisCache(opt =>
             {
